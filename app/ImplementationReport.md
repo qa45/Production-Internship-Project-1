@@ -51,7 +51,15 @@
 - MyProjectMode_HandleTouchInput() 贯通全局 Pen_Point 触控坐标，派发事件，并通过 MyProjectMode_ApplyMenuConfig() 应用确认后的设置。
 - 应用新配置会重置采样状态、刷新遥测页面并干净地关闭菜单。
 
+# 步骤 8：Flash 快照持久化
+- 新增 app/project_flash_store.c + app/project_flash_store.h，封装双页循环写入、序号与 CRC 校验，提供 Init/Load/Save 接口。
+- MyProjectMode_FirstEnter() 启动时初始化快照模块，若检测到有效记录则恢复 DevEui、上报计数、传感器类型/值及最后下行数据。
+- 父页底部触控区域左/右半分别进入菜单或触发手动保存；保存成功后记录序号、刷新状态提示。
+- 加入 flash_snapshot_dirty/saved 标记，采样处理或下行更新时置脏，界面显示 “Flash: Not saved / Saved seq N”。
+
 ## 备注
 - 若需保留更长的下行载荷，可增大 MY_PROJ_DOWNLINK_CACHE_SIZE。
 - 建议持续开启帧、下行、发送结果的 UART 日志，方便联合调试。
 - 记得在 Keil 工程中手动添加 app/menu.c 与 app/menu.h（本仓库未改动工程文件）。
+- Flash 快照计划：预留两页（各 2 KB）循环写入包含 DevEui、上报计数、传感器类型与数值（含小数）、最后下行数据、递增序号与 CRC 的记录；新增 app/project_flash_store.c/.h 模块提供 Init/Load/Save 接口；父页底部左/右触控分别打开菜单与手动保存，保存成功后在状态区域显示 "Flash: Snapshot saved"，如有未保存修改则提示 "Flash: Not saved"。
+- 同步将 app/project_flash_store.c 与 app/project_flash_store.h 加入 Keil 工程编译列表。

@@ -17,6 +17,7 @@
 #include "MPL3115.h"
 #include "menu.h"
 #include "XPT2046.h"
+#include "project_flash_store.h"
 
 #define MY_PROJ_DEFAULT_SAMPLE_INTERVAL_MS   (3000U)
 #define MY_PROJ_DEFAULT_SAMPLE_COUNT         (10U)
@@ -81,6 +82,9 @@ typedef struct
     uint16_t last_down_size;
     bool display_initialized;
     bool display_dirty;
+    bool flash_snapshot_dirty;
+    bool flash_snapshot_saved;
+    uint32_t flash_sequence;
     project_menu_t menu;
 } my_project_mode_ctx_t;
 
@@ -107,6 +111,7 @@ static void MyProjectMode_DisplayLine(uint16_t row, uint16_t color, const char *
 static void MyProjectMode_FormatHexPreview(const uint8_t *data, uint16_t length, uint16_t max_bytes, char *buffer, size_t buffer_size);
 static void MyProjectMode_HandleTouchInput(void);
 static void MyProjectMode_ApplyMenuConfig(const project_menu_config_t *config);
+static void MyProjectMode_HandleManualSnapshotSave(void);
 void MyProjectMode_Process(void)
 {
     if (!s_ctx.initialized)
@@ -181,12 +186,54 @@ static void MyProjectMode_FirstEnter(void)
     s_ctx.samples_required = MY_PROJ_DEFAULT_SAMPLE_COUNT;
 
     s_ctx.last_sample_tick = GET_SYSTEM_TIME;
-    MyProjectMode_SetSensorType(MY_PROJ_DEFAULT_SENSOR_TYPE);
-    s_ctx.display_initialized = false;
-    s_ctx.display_dirty = true;
     MyProjectMode_InitDevEui();
 
-    debug_printf("\r\n[Project Mode] init...\r\n");
+    s_ctx.display_initialized = false;
+    s_ctx.display_dirty = true;
+    s_ctx.flash_snapshot_dirty = true;
+    s_ctx.flash_snapshot_saved = false;
+    s_ctx.flash_sequence = 0U;
+
+    ProjectFlashStore_Init();
+
+    project_flash_snapshot_t snapshot;
+    bool restored = ProjectFlashStore_Load(&snapshot);
+    uint8_t startup_sensor = MY_PROJ_DEFAULT_SENSOR_TYPE;
+
+    if (restored)
+    {
+        memcpy(s_ctx.dev_eui, snapshot.dev_eui, sizeof(s_ctx.dev_eui));
+        s_ctx.dev_eui_valid = true;
+        s_ctx.uplink_counter = (uint8_t)(snapshot.uplink_counter & 0xFFU);
+        startup_sensor = snapshot.sensor_type;
+        s_ctx.last_average_raw = snapshot.sensor_value_raw;
+        s_ctx.last_min_raw = snapshot.sensor_value_raw;
+        s_ctx.last_max_raw = snapshot.sensor_value_raw;
+        s_ctx.has_processed_data = true;
+        s_ctx.last_down_size = snapshot.downlink_length;
+        if (snapshot.downlink_length > 0U)
+        {
+            memcpy(s_ctx.last_down_payload, snapshot.downlink, snapshot.downlink_length);
+        }
+        s_ctx.flash_snapshot_dirty = false;
+        s_ctx.flash_snapshot_saved = true;
+        s_ctx.flash_sequence = ProjectFlashStore_GetCurrentSequence();
+    }
+
+    MyProjectMode_SetSensorType(startup_sensor);
+
+    if (restored)
+    {
+        s_ctx.has_processed_data = true;
+        s_ctx.last_min_raw = s_ctx.last_average_raw;
+        s_ctx.last_max_raw = s_ctx.last_average_raw;
+        s_ctx.display_dirty = true;
+        debug_printf("\r\n[Project Mode] restore snapshot seq:%lu\r\n", (unsigned long)s_ctx.flash_sequence);
+    }
+    else
+    {
+        debug_printf("\r\n[Project Mode] init...\r\n");
+    }
 }
 
 static bool MyProjectMode_HandleSampling(void)
@@ -351,6 +398,8 @@ static void MyProjectMode_ProcessSamples(void)
     s_ctx.last_min_raw = min_value;
     s_ctx.last_max_raw = max_value;
     s_ctx.has_processed_data = true;
+    s_ctx.flash_snapshot_dirty = true;
+    s_ctx.flash_snapshot_saved = false;
 
     s_ctx.samples_collected = 0;
     s_ctx.total_samples_taken = 0;
@@ -478,6 +527,8 @@ static void MyProjectMode_HandleDownlinkList(down_list_t **list_head)
         if (previous_down_size != 0U)
         {
             s_ctx.display_dirty = true;
+            s_ctx.flash_snapshot_dirty = true;
+            s_ctx.flash_snapshot_saved = false;
         }
         return;
     }
@@ -509,6 +560,8 @@ static void MyProjectMode_HandleDownlinkList(down_list_t **list_head)
     if (updated || previous_down_size != s_ctx.last_down_size)
     {
         s_ctx.display_dirty = true;
+        s_ctx.flash_snapshot_dirty = true;
+        s_ctx.flash_snapshot_saved = false;
     }
 }
 
@@ -575,13 +628,20 @@ static void MyProjectMode_HandleTouchInput(void)
     {
         if (ProjectMenu_ShouldOpen(touch_x, touch_y))
         {
-            project_menu_config_t current = {
-                s_ctx.sample_interval_ms,
-                s_ctx.samples_required,
-                s_ctx.current_sensor_type
-            };
-            ProjectMenu_Open(&s_ctx.menu, &current);
-            ProjectMenu_Draw(&s_ctx.menu);
+            if (touch_x < (MY_PROJ_LCD_WIDTH / 2U))
+            {
+                project_menu_config_t current = {
+                    s_ctx.sample_interval_ms,
+                    s_ctx.samples_required,
+                    s_ctx.current_sensor_type
+                };
+                ProjectMenu_Open(&s_ctx.menu, &current);
+                ProjectMenu_Draw(&s_ctx.menu);
+            }
+            else
+            {
+                MyProjectMode_HandleManualSnapshotSave();
+            }
         }
     }
 }
@@ -593,16 +653,70 @@ static void MyProjectMode_ApplyMenuConfig(const project_menu_config_t *config)
         return;
     }
 
+    uint32_t prev_interval = s_ctx.sample_interval_ms;
+    uint8_t prev_samples = s_ctx.samples_required;
+    uint8_t prev_sensor = s_ctx.current_sensor_type;
+
     s_ctx.sample_interval_ms = config->sample_interval_ms;
     s_ctx.samples_required = config->sample_count;
     s_ctx.last_sample_tick = GET_SYSTEM_TIME;
 
     MyProjectMode_SetSensorType(config->sensor_type);
 
+    if (prev_interval != s_ctx.sample_interval_ms ||
+        prev_samples != s_ctx.samples_required ||
+        prev_sensor != s_ctx.current_sensor_type)
+    {
+        s_ctx.flash_snapshot_dirty = true;
+        s_ctx.flash_snapshot_saved = false;
+    }
+
     debug_printf("[Project Menu] apply interval:%lu ms samples:%u sensor:0x%02X\r\n",
                  (unsigned long)s_ctx.sample_interval_ms,
                  (unsigned int)s_ctx.samples_required,
                  (unsigned int)s_ctx.current_sensor_type);
+}
+
+static void MyProjectMode_HandleManualSnapshotSave(void)
+{
+    project_flash_snapshot_t snapshot;
+    memset(&snapshot, 0, sizeof(snapshot));
+
+    memcpy(snapshot.dev_eui, s_ctx.dev_eui, sizeof(snapshot.dev_eui));
+    snapshot.uplink_counter = (uint32_t)s_ctx.uplink_counter;
+    snapshot.sensor_type = s_ctx.current_sensor_type;
+    snapshot.sensor_value_raw = s_ctx.last_average_raw;
+
+    if (s_ctx.last_down_size > PROJECT_FLASH_DOWNLINK_MAX)
+    {
+        snapshot.downlink_length = PROJECT_FLASH_DOWNLINK_MAX;
+    }
+    else
+    {
+        snapshot.downlink_length = s_ctx.last_down_size;
+    }
+
+    if (snapshot.downlink_length > 0U)
+    {
+        memcpy(snapshot.downlink, s_ctx.last_down_payload, snapshot.downlink_length);
+    }
+
+    bool saved = ProjectFlashStore_Save(&snapshot);
+    if (saved)
+    {
+        s_ctx.flash_snapshot_dirty = false;
+        s_ctx.flash_snapshot_saved = true;
+        s_ctx.flash_sequence = ProjectFlashStore_GetCurrentSequence();
+        debug_printf("[Project Flash] save ok seq:%lu\r\n", (unsigned long)s_ctx.flash_sequence);
+    }
+    else
+    {
+        s_ctx.flash_snapshot_saved = false;
+        s_ctx.flash_snapshot_dirty = true;
+        debug_printf("[Project Flash] save failed\r\n");
+    }
+
+    s_ctx.display_dirty = true;
 }
 static const char *MyProjectMode_GetSensorName(uint8_t sensor_type)
 {
@@ -841,7 +955,22 @@ static void MyProjectMode_UpdateDisplay(void)
         (void)snprintf(line, sizeof(line), "Down: none");
     }
     MyProjectMode_DisplayLine(10U, MY_PROJ_LCD_TEXT_COLOR, line);
-    MyProjectMode_DisplayLine(11U, MY_PROJ_LCD_TEXT_COLOR, "Tap bottom to open menu");
+
+    if (s_ctx.flash_snapshot_dirty)
+    {
+        (void)snprintf(line, sizeof(line), "Flash: Not saved");
+    }
+    else if (s_ctx.flash_snapshot_saved)
+    {
+        (void)snprintf(line, sizeof(line), "Flash: Saved seq %lu", (unsigned long)s_ctx.flash_sequence);
+    }
+    else
+    {
+        (void)snprintf(line, sizeof(line), "Flash: No snapshot");
+    }
+    MyProjectMode_DisplayLine(11U, MY_PROJ_LCD_TEXT_COLOR, line);
+
+    MyProjectMode_DisplayLine(12U, MY_PROJ_LCD_TEXT_COLOR, "Left: Menu | Right: Save");
 
     s_ctx.display_dirty = false;
 }
