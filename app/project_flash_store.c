@@ -33,15 +33,17 @@ typedef struct __attribute__((packed))
     uint32_t sequence;
     uint8_t  dev_eui[8];
     uint8_t  sensor_type;
-    uint8_t  reserved0;
+    int32_t  sensor_value_integer;
+    uint16_t sensor_value_fraction;
     uint16_t reserved1;
     uint32_t uplink_counter;
     uint32_t sensor_value_raw;
+    uint8_t  sensor_value_valid;
     uint16_t downlink_length;
     uint8_t  downlink[PROJECT_FLASH_DOWNLINK_MAX];
     uint16_t reserved2;
     uint16_t reserved3;
-    uint8_t  reserved_pad[6];
+    uint8_t  reserved_pad[8];
     uint32_t crc32;
 } project_flash_record_t;
 
@@ -276,6 +278,9 @@ static bool project_flash_validate_record(const project_flash_record_t *record, 
         memset(snapshot, 0, sizeof(*snapshot));
         memcpy(snapshot->dev_eui, record->dev_eui, sizeof(record->dev_eui));
         snapshot->sensor_type = record->sensor_type;
+        snapshot->sensor_value_integer = record->sensor_value_integer;
+        snapshot->sensor_value_fraction = record->sensor_value_fraction;
+        snapshot->sensor_value_valid = (record->sensor_value_valid != 0U);
         snapshot->uplink_counter = record->uplink_counter;
         snapshot->sensor_value_raw = record->sensor_value_raw;
         snapshot->downlink_length = record->downlink_length;
@@ -362,6 +367,9 @@ static void project_flash_prepare_record(project_flash_record_t *record,
     record->sequence = sequence;
     memcpy(record->dev_eui, snapshot->dev_eui, sizeof(record->dev_eui));
     record->sensor_type = snapshot->sensor_type;
+    record->sensor_value_integer = snapshot->sensor_value_integer;
+    record->sensor_value_fraction = snapshot->sensor_value_fraction;
+    record->sensor_value_valid = snapshot->sensor_value_valid ? 1U : 0U;
     record->uplink_counter = snapshot->uplink_counter;
     record->sensor_value_raw = snapshot->sensor_value_raw;
     record->downlink_length = snapshot->downlink_length;

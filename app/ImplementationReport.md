@@ -46,7 +46,7 @@
 
 # 步骤 7：触控菜单与参数控制
 - 新增 menu.c 和 menu.h 模块集中处理菜单绘制与触控。
-- 点击屏幕底部（ProjectMenu_ShouldOpen）即可打开菜单，专用按钮可调节采样间隔（1000–60000 ms）、采样次数（3–100）和传感器类型。
+- 主界面底部保留红色“Menu”按钮进入参数子页面，在子页面内可调节采样间隔（1000–60000 ms）、采样次数（3–100）和传感器类型。
 - ProjectMenu_Draw() 绘制加减按钮以及保存/取消控件；选项在确认前保留于暂存配置中。
 - MyProjectMode_HandleTouchInput() 贯通全局 Pen_Point 触控坐标，派发事件，并通过 MyProjectMode_ApplyMenuConfig() 应用确认后的设置。
 - 应用新配置会重置采样状态、刷新遥测页面并干净地关闭菜单。
@@ -54,8 +54,8 @@
 # 步骤 8：Flash 快照持久化
 - 新增 app/project_flash_store.c + app/project_flash_store.h，封装双页循环写入、序号与 CRC 校验，提供 Init/Load/Save 接口。
 - MyProjectMode_FirstEnter() 启动时初始化快照模块，若检测到有效记录则恢复 DevEui、上报计数、传感器类型/值及最后下行数据。
-- 父页底部触控区域左/右半分别进入菜单或触发手动保存；保存成功后记录序号、刷新状态提示。
-- 加入 flash_snapshot_dirty/saved 标记，采样处理或下行更新时置脏，界面显示 “Flash: Not saved / Saved seq N”。
+- 主界面底部增设红/绿/蓝三色按钮：Menu（进入配置）、Stop/Start（控制采样启停）、Save（在停止状态下写入 Flash）。保存成功后记录序号、刷新状态提示。
+- 加入 flash_snapshot_dirty/saved 标记，采样处理或下行更新时置脏，界面显示 “Flash: Pending / Saved seq N”，并在主界面展示最近快照的 DevEui、Count、Sensor 值、小数部分及下行数据（无快照时显示“-”占位）。
 
 ## 备注
 - 若需保留更长的下行载荷，可增大 MY_PROJ_DOWNLINK_CACHE_SIZE。

@@ -24,7 +24,10 @@ typedef struct
     uint8_t  dev_eui[8];
     uint32_t uplink_counter;
     uint8_t  sensor_type;
+    int32_t  sensor_value_integer;
+    uint16_t sensor_value_fraction;
     uint32_t sensor_value_raw;
+    bool     sensor_value_valid;
     uint16_t downlink_length;
     uint8_t  downlink[PROJECT_FLASH_DOWNLINK_MAX];
 } project_flash_snapshot_t;

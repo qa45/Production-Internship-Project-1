@@ -48,6 +48,20 @@
 #define MY_PROJ_LCD_OK_COLOR          GREEN
 #define MY_PROJ_LCD_WARN_COLOR        RED
 
+#define MY_PROJ_BUTTON_AREA_Y         (280U)
+#define MY_PROJ_BUTTON_HEIGHT         (MY_PROJ_LCD_HEIGHT - MY_PROJ_BUTTON_AREA_Y)
+#define MY_PROJ_BUTTON_MARGIN_X       (8U)
+#define MY_PROJ_BUTTON_WIDTH          (70U)
+#define MY_PROJ_BUTTON_GAP            (10U)
+#define MY_PROJ_BUTTON_MENU_X0        (MY_PROJ_BUTTON_MARGIN_X)
+#define MY_PROJ_BUTTON_MENU_X1        (MY_PROJ_BUTTON_MENU_X0 + MY_PROJ_BUTTON_WIDTH)
+#define MY_PROJ_BUTTON_TOGGLE_X0      (MY_PROJ_BUTTON_MENU_X1 + MY_PROJ_BUTTON_GAP)
+#define MY_PROJ_BUTTON_TOGGLE_X1      (MY_PROJ_BUTTON_TOGGLE_X0 + MY_PROJ_BUTTON_WIDTH)
+#define MY_PROJ_BUTTON_SAVE_X0        (MY_PROJ_BUTTON_TOGGLE_X1 + MY_PROJ_BUTTON_GAP)
+#define MY_PROJ_BUTTON_SAVE_X1        (MY_PROJ_BUTTON_SAVE_X0 + MY_PROJ_BUTTON_WIDTH)
+#define MY_PROJ_BUTTON_Y0             (MY_PROJ_BUTTON_AREA_Y)
+#define MY_PROJ_BUTTON_Y1             (MY_PROJ_LCD_HEIGHT)
+
 
 typedef struct
 {
@@ -82,9 +96,12 @@ typedef struct
     uint16_t last_down_size;
     bool display_initialized;
     bool display_dirty;
+    bool sampling_enabled;
     bool flash_snapshot_dirty;
     bool flash_snapshot_saved;
     uint32_t flash_sequence;
+    project_flash_snapshot_t flash_snapshot_data;
+    bool flash_snapshot_available;
     project_menu_t menu;
 } my_project_mode_ctx_t;
 
@@ -112,6 +129,9 @@ static void MyProjectMode_FormatHexPreview(const uint8_t *data, uint16_t length,
 static void MyProjectMode_HandleTouchInput(void);
 static void MyProjectMode_ApplyMenuConfig(const project_menu_config_t *config);
 static void MyProjectMode_HandleManualSnapshotSave(void);
+static void MyProjectMode_ToggleSampling(void);
+static void MyProjectMode_DrawButtons(void);
+static void MyProjectMode_DrawButton(uint16_t x0, uint16_t x1, uint16_t color, const char *label);
 void MyProjectMode_Process(void)
 {
     if (!s_ctx.initialized)
@@ -190,9 +210,12 @@ static void MyProjectMode_FirstEnter(void)
 
     s_ctx.display_initialized = false;
     s_ctx.display_dirty = true;
+    s_ctx.sampling_enabled = true;
     s_ctx.flash_snapshot_dirty = true;
     s_ctx.flash_snapshot_saved = false;
     s_ctx.flash_sequence = 0U;
+    memset(&s_ctx.flash_snapshot_data, 0, sizeof(s_ctx.flash_snapshot_data));
+    s_ctx.flash_snapshot_available = false;
 
     ProjectFlashStore_Init();
 
@@ -218,6 +241,8 @@ static void MyProjectMode_FirstEnter(void)
         s_ctx.flash_snapshot_dirty = false;
         s_ctx.flash_snapshot_saved = true;
         s_ctx.flash_sequence = ProjectFlashStore_GetCurrentSequence();
+        s_ctx.flash_snapshot_data = snapshot;
+        s_ctx.flash_snapshot_available = true;
     }
 
     MyProjectMode_SetSensorType(startup_sensor);
@@ -238,6 +263,11 @@ static void MyProjectMode_FirstEnter(void)
 
 static bool MyProjectMode_HandleSampling(void)
 {
+    if (!s_ctx.sampling_enabled)
+    {
+        return false;
+    }
+
     if (s_ctx.samples_required == 0U)
     {
         return false;
@@ -624,24 +654,25 @@ static void MyProjectMode_HandleTouchInput(void)
             s_ctx.display_dirty = true;
         }
     }
-    else
+    else if (touch_y >= MY_PROJ_BUTTON_Y0)
     {
-        if (ProjectMenu_ShouldOpen(touch_x, touch_y))
+        if (touch_x >= MY_PROJ_BUTTON_MENU_X0 && touch_x < MY_PROJ_BUTTON_MENU_X1)
         {
-            if (touch_x < (MY_PROJ_LCD_WIDTH / 2U))
-            {
-                project_menu_config_t current = {
-                    s_ctx.sample_interval_ms,
-                    s_ctx.samples_required,
-                    s_ctx.current_sensor_type
-                };
-                ProjectMenu_Open(&s_ctx.menu, &current);
-                ProjectMenu_Draw(&s_ctx.menu);
-            }
-            else
-            {
-                MyProjectMode_HandleManualSnapshotSave();
-            }
+            project_menu_config_t current = {
+                s_ctx.sample_interval_ms,
+                s_ctx.samples_required,
+                s_ctx.current_sensor_type
+            };
+            ProjectMenu_Open(&s_ctx.menu, &current);
+            ProjectMenu_Draw(&s_ctx.menu);
+        }
+        else if (touch_x >= MY_PROJ_BUTTON_TOGGLE_X0 && touch_x < MY_PROJ_BUTTON_TOGGLE_X1)
+        {
+            MyProjectMode_ToggleSampling();
+        }
+        else if (touch_x >= MY_PROJ_BUTTON_SAVE_X0 && touch_x < MY_PROJ_BUTTON_SAVE_X1)
+        {
+            MyProjectMode_HandleManualSnapshotSave();
         }
     }
 }
@@ -679,6 +710,20 @@ static void MyProjectMode_ApplyMenuConfig(const project_menu_config_t *config)
 
 static void MyProjectMode_HandleManualSnapshotSave(void)
 {
+    if (s_ctx.sampling_enabled)
+    {
+        debug_printf("[Project Flash] stop sampling before saving\r\n");
+        s_ctx.display_dirty = true;
+        return;
+    }
+
+    if (!s_ctx.has_processed_data)
+    {
+        debug_printf("[Project Flash] no processed data to save\r\n");
+        s_ctx.display_dirty = true;
+        return;
+    }
+
     project_flash_snapshot_t snapshot;
     memset(&snapshot, 0, sizeof(snapshot));
 
@@ -686,6 +731,12 @@ static void MyProjectMode_HandleManualSnapshotSave(void)
     snapshot.uplink_counter = (uint32_t)s_ctx.uplink_counter;
     snapshot.sensor_type = s_ctx.current_sensor_type;
     snapshot.sensor_value_raw = s_ctx.last_average_raw;
+    snapshot.sensor_value_valid = s_ctx.has_processed_data;
+    if (snapshot.sensor_value_valid)
+    {
+        snapshot.sensor_value_integer = (int32_t)(snapshot.sensor_value_raw / 1000U);
+        snapshot.sensor_value_fraction = (uint16_t)(snapshot.sensor_value_raw % 1000U);
+    }
 
     if (s_ctx.last_down_size > PROJECT_FLASH_DOWNLINK_MAX)
     {
@@ -707,6 +758,8 @@ static void MyProjectMode_HandleManualSnapshotSave(void)
         s_ctx.flash_snapshot_dirty = false;
         s_ctx.flash_snapshot_saved = true;
         s_ctx.flash_sequence = ProjectFlashStore_GetCurrentSequence();
+        s_ctx.flash_snapshot_data = snapshot;
+        s_ctx.flash_snapshot_available = true;
         debug_printf("[Project Flash] save ok seq:%lu\r\n", (unsigned long)s_ctx.flash_sequence);
     }
     else
@@ -714,6 +767,23 @@ static void MyProjectMode_HandleManualSnapshotSave(void)
         s_ctx.flash_snapshot_saved = false;
         s_ctx.flash_snapshot_dirty = true;
         debug_printf("[Project Flash] save failed\r\n");
+    }
+
+    s_ctx.display_dirty = true;
+}
+
+static void MyProjectMode_ToggleSampling(void)
+{
+    s_ctx.sampling_enabled = !s_ctx.sampling_enabled;
+    if (s_ctx.sampling_enabled)
+    {
+        s_ctx.first_sample_pending = true;
+        s_ctx.last_sample_tick = GET_SYSTEM_TIME;
+        debug_printf("[Project] sampling resumed\r\n");
+    }
+    else
+    {
+        debug_printf("[Project] sampling stopped\r\n");
     }
 
     s_ctx.display_dirty = true;
@@ -956,11 +1026,14 @@ static void MyProjectMode_UpdateDisplay(void)
     }
     MyProjectMode_DisplayLine(10U, MY_PROJ_LCD_TEXT_COLOR, line);
 
+    (void)snprintf(line, sizeof(line), "Sampling:%s", s_ctx.sampling_enabled ? "RUN" : "STOP");
+    MyProjectMode_DisplayLine(11U, s_ctx.sampling_enabled ? MY_PROJ_LCD_OK_COLOR : MY_PROJ_LCD_WARN_COLOR, line);
+
     if (s_ctx.flash_snapshot_dirty)
     {
-        (void)snprintf(line, sizeof(line), "Flash: Not saved");
+        (void)snprintf(line, sizeof(line), "Flash: Pending");
     }
-    else if (s_ctx.flash_snapshot_saved)
+    else if (s_ctx.flash_snapshot_available)
     {
         (void)snprintf(line, sizeof(line), "Flash: Saved seq %lu", (unsigned long)s_ctx.flash_sequence);
     }
@@ -968,11 +1041,125 @@ static void MyProjectMode_UpdateDisplay(void)
     {
         (void)snprintf(line, sizeof(line), "Flash: No snapshot");
     }
-    MyProjectMode_DisplayLine(11U, MY_PROJ_LCD_TEXT_COLOR, line);
+    MyProjectMode_DisplayLine(12U, MY_PROJ_LCD_TEXT_COLOR, line);
 
-    MyProjectMode_DisplayLine(12U, MY_PROJ_LCD_TEXT_COLOR, "Left: Menu | Right: Save");
+    if (s_ctx.flash_snapshot_available)
+    {
+        size_t pos = (size_t)snprintf(line, sizeof(line), "Snap DevEui:");
+        for (uint8_t i = 0U; i < 8U && pos + 2U < sizeof(line); ++i)
+        {
+            int written = snprintf(&line[pos], sizeof(line) - pos, "%02X", s_ctx.flash_snapshot_data.dev_eui[i]);
+            if (written < 0)
+            {
+                break;
+            }
+            if ((size_t)written >= sizeof(line) - pos)
+            {
+                pos = sizeof(line) - 1U;
+                break;
+            }
+            pos += (size_t)written;
+        }
+        if (pos >= sizeof(line))
+        {
+            line[sizeof(line) - 1U] = '\0';
+        }
+    }
+    else
+    {
+        (void)snprintf(line, sizeof(line), "Snap DevEui:-");
+    }
+    MyProjectMode_DisplayLine(13U, MY_PROJ_LCD_TEXT_COLOR, line);
 
+    if (s_ctx.flash_snapshot_available)
+    {
+        (void)snprintf(line, sizeof(line), "Snap Count:%lu",
+                       (unsigned long)s_ctx.flash_snapshot_data.uplink_counter);
+    }
+    else
+    {
+        (void)snprintf(line, sizeof(line), "Snap Count:-");
+    }
+    MyProjectMode_DisplayLine(14U, MY_PROJ_LCD_TEXT_COLOR, line);
+
+    if (s_ctx.flash_snapshot_available && s_ctx.flash_snapshot_data.sensor_value_valid)
+    {
+        (void)snprintf(line, sizeof(line), "Snap Sensor:%s %ld.%03u",
+                       MyProjectMode_GetSensorName(s_ctx.flash_snapshot_data.sensor_type),
+                       (long)s_ctx.flash_snapshot_data.sensor_value_integer,
+                       (unsigned int)s_ctx.flash_snapshot_data.sensor_value_fraction);
+    }
+    else if (s_ctx.flash_snapshot_available)
+    {
+        (void)snprintf(line, sizeof(line), "Snap Sensor:%s -",
+                       MyProjectMode_GetSensorName(s_ctx.flash_snapshot_data.sensor_type));
+    }
+    else
+    {
+        (void)snprintf(line, sizeof(line), "Snap Sensor:-");
+    }
+    MyProjectMode_DisplayLine(15U, MY_PROJ_LCD_TEXT_COLOR, line);
+
+    if (s_ctx.flash_snapshot_available && s_ctx.flash_snapshot_data.downlink_length > 0U)
+    {
+        char snap_hex[(8U * 2U) + 3U];
+        MyProjectMode_FormatHexPreview(s_ctx.flash_snapshot_data.downlink,
+                                       s_ctx.flash_snapshot_data.downlink_length,
+                                       8U,
+                                       snap_hex,
+                                       sizeof(snap_hex));
+        (void)snprintf(line, sizeof(line), "Snap Down:%s", snap_hex);
+    }
+    else
+    {
+        (void)snprintf(line, sizeof(line), "Snap Down:-");
+    }
+    MyProjectMode_DisplayLine(16U, MY_PROJ_LCD_TEXT_COLOR, line);
+
+    MyProjectMode_DrawButtons();
     s_ctx.display_dirty = false;
+}
+
+static void MyProjectMode_DrawButtons(void)
+{
+    if (!LCD_EN)
+    {
+        return;
+    }
+
+    LCD_Fill(0U, MY_PROJ_BUTTON_Y0, MY_PROJ_LCD_WIDTH, MY_PROJ_BUTTON_Y1, MY_PROJ_LCD_BG_COLOR);
+
+    MyProjectMode_DrawButton(MY_PROJ_BUTTON_MENU_X0, MY_PROJ_BUTTON_MENU_X1, RED, "Menu");
+    MyProjectMode_DrawButton(MY_PROJ_BUTTON_TOGGLE_X0, MY_PROJ_BUTTON_TOGGLE_X1, GREEN,
+                             s_ctx.sampling_enabled ? "Stop" : "Start");
+    MyProjectMode_DrawButton(MY_PROJ_BUTTON_SAVE_X0, MY_PROJ_BUTTON_SAVE_X1, BLUE, "Save");
+}
+
+static void MyProjectMode_DrawButton(uint16_t x0, uint16_t x1, uint16_t color, const char *label)
+{
+    LCD_Fill(x0, MY_PROJ_BUTTON_Y0, x1, MY_PROJ_BUTTON_Y1, color);
+
+    if (label == NULL)
+    {
+        return;
+    }
+
+    size_t len = strlen(label);
+    uint16_t text_width = (uint16_t)(len * 8U);
+    uint16_t button_width = (uint16_t)(x1 - x0);
+    uint16_t text_x = x0;
+    if (button_width > text_width)
+    {
+        text_x = (uint16_t)(x0 + ((button_width - text_width) / 2U));
+    }
+
+    uint16_t text_y = MY_PROJ_BUTTON_Y0;
+    if (MY_PROJ_BUTTON_HEIGHT > MY_PROJ_LCD_LINE_HEIGHT)
+    {
+        text_y = (uint16_t)(MY_PROJ_BUTTON_Y0 + ((MY_PROJ_BUTTON_HEIGHT - MY_PROJ_LCD_LINE_HEIGHT) / 2U));
+    }
+
+    LCD_ShowString(text_x, text_y, (const uint8_t *)label, WHITE);
 }
 
 
