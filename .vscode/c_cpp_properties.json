@@ -1,0 +1,42 @@
+{
+  "version": 4,
+  "configurations": [
+    {
+      "name": "STM32L476_ARMCC(IntelliSense via ARMCLANG)",
+      //"compilerPath": "E:\\Keil\\Core\\ARM\\ARMCLANG\\bin\\armclang.exe",
+      "intelliSenseMode": "clang-x86",
+      "cStandard": "c11",
+      "cppStandard": "c++17",
+
+      "defines": [
+        "STM32L476xx",
+        "USE_HAL_DRIVER",
+        "__CC_ARM",
+        "__ARMCC_VERSION=5060006",
+        "__MICROLIB"
+      ],
+
+      "includePath": [
+        "${workspaceFolder}/Drivers/CMSIS/Include",
+        "${workspaceFolder}/Drivers/CMSIS/Device/ST/STM32L4xx/Include",
+        "${workspaceFolder}/Drivers/STM32L4xx_HAL_Driver/Inc",
+        //"${workspaceFolder}/Drivers/EEPROM/Core",
+        //"${workspaceFolder}/Drivers/EEPROM/Porting/STM32L4",
+        "${workspaceFolder}/inc",
+        "${workspaceFolder}/inc/board",
+        "${workspaceFolder}/inc/common",
+        "${workspaceFolder}/inc/mcu",
+        "${workspaceFolder}/inc/board/sensors",
+        "${workspaceFolder}/inc/board/lcd"
+      ],
+
+      "browse": {
+        "path": [
+          "${workspaceFolder}/Drivers",
+          "${workspaceFolder}/inc"
+        ],
+        "limitSymbolsToIncludedHeaders": true
+      }
+    }
+  ]
+}

@@ -496,6 +496,8 @@ static void MyProjectMode_UpdateAlarmIndicator(uint32_t average_raw)
         {
                 alarm = true;
                 LEDMODE_ON;
+                //修改要求
+                //LEDBUSY_ON;
         }
         break;
 
@@ -505,6 +507,8 @@ static void MyProjectMode_UpdateAlarmIndicator(uint32_t average_raw)
         {
             alarm = true;
             LEDBUSY_ON;
+            //修改要求
+            //LEDMODE_ON;i
         }
         break;
 
@@ -901,6 +905,7 @@ static void MyProjectMode_InitDisplay(void)
 
     LCD_Clear(MY_PROJ_LCD_BG_COLOR);
     MyProjectMode_DisplayLine(0U, MY_PROJ_LCD_HEADER_COLOR, "[Project Mode]");
+    //MyProjectMode_DisplayLine(0U, MY_PROJ_LCD_HEADER_COLOR, "wusongbei-22041227");
     MyProjectMode_DisplayLine(1U, MY_PROJ_LCD_TEXT_COLOR, "LoRaWAN Monitor");
     s_ctx.display_initialized = true;
     s_ctx.display_dirty = true;
@@ -1024,7 +1029,8 @@ static void MyProjectMode_UpdateDisplay(void)
     {
         (void)snprintf(line, sizeof(line), "Down: none");
     }
-    MyProjectMode_DisplayLine(10U, MY_PROJ_LCD_TEXT_COLOR, line);
+    //MyProjectMode_DisplayLine(10U, MY_PROJ_LCD_TEXT_COLOR, line);
+    MyProjectMode_DisplayLine(10U, GREEN, line);
 
     (void)snprintf(line, sizeof(line), "Sampling:%s", s_ctx.sampling_enabled ? "RUN" : "STOP");
     MyProjectMode_DisplayLine(11U, s_ctx.sampling_enabled ? MY_PROJ_LCD_OK_COLOR : MY_PROJ_LCD_WARN_COLOR, line);

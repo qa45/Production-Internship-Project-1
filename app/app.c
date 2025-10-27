@@ -98,6 +98,34 @@ void LoRaWAN_Func_Process(void)
         {
             dev_stat = PRO_TRAINING_MODE;
             debug_printf("\r\n[Project Mode]\r\n");
+            if(!nodeCmdConfig("AT+CLASS=0"))
+                debug_printf("1\n");
+            if(!nodeCmdConfig("AT+CONFIRM=1"))
+                debug_printf("2\n");
+            // if(!nodeCmdConfig("AT+NBTRIALS=1"))
+            //     debug_printf("3\n");
+            // if(!nodeCmdConfig("AT+DATARATE=3"))
+            //     debug_printf("4\n");
+            // if(!nodeCmdConfig("AT+ADR=0"))
+            //     debug_printf("5\n");
+            // if(!nodeCmdConfig("AT+STATUS=2,2"))
+            //     debug_printf("6\n");
+            if(!nodeCmdConfig("AT+DEVEUI=0095690000027B8A,D391010220102816,1"))
+                debug_printf("7\n");
+            if(!nodeCmdConfig("AT+APPEUI=4FE8A093281114DC"))
+                debug_printf("8\n");
+            if(!nodeCmdConfig("AT+APPKEY=F9C94F24148CFDFD86D776D89A1F1CD5,0"))
+                debug_printf("9\n");
+            // if(!nodeCmdConfig("AT+APPKEY=117BAD37E2B6D6E90BAFE057BE006D22,0"))
+            //     debug_printf("9\n");
+            if(!nodeCmdConfig("AT+DEBUG=0"))
+                debug_printf("10\n");
+            if(!nodeCmdConfig("AT+SAVE"))
+                debug_printf("11\n");
+            if(!nodeCmdConfig("AT+RESET"))
+                debug_printf("12\n");
+            debug_printf("wait 120\n");
+            nodeJoinNet(120);
 
         }
 				
